@@ -177,10 +177,18 @@ japan_sake_guide_app/
    - **Places API**
    - **Geocoding API**
 4. Go to "Credentials" and create an API key
-5. (Recommended) Restrict your API key:
-   - For application restrictions, select "HTTP referrers" or "IP addresses"
-   - For API restrictions, select "Restrict key" and choose the three APIs listed above
-6. Copy your API key
+5. (Recommended) Use two restricted keys. The app calls Google both from the server and
+   from the visitor's browser, and the browser key is visible in the page source:
+   - `GOOGLE_MAPS_API_KEY` (server): restrict to **Places API** and **Geocoding API**.
+     Do **not** add an "HTTP referrers" restriction, or place search will be refused.
+     Add an "IP addresses" restriction only if your host has fixed outbound IPs.
+   - `GOOGLE_MAPS_BROWSER_KEY` (browser, optional): set an "HTTP referrers" restriction to
+     your app's URL and allow **Maps JavaScript API** and **Places API** (for photos).
+     If shop photos do not load, check whether the referrer restriction is the cause.
+
+   If you set only `GOOGLE_MAPS_API_KEY`, it is used for both, so it must allow all three
+   APIs and cannot have a referrer restriction.
+6. Copy your API key(s)
 
 **Important Notes:**
 - Google Maps API requires a billing account, but provides $200 free credit per month

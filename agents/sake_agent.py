@@ -15,11 +15,18 @@ from langgraph.graph import StateGraph, END
 from langgraph.prebuilt import ToolNode
 from langgraph.graph.message import add_messages
 
+from utils.map_data import strip_map_data
+
 from .tools import create_sake_tools
 
 # Cheap, tool-calling-capable default. GPT-4o is being retired from the API.
 # Override with the OPENAI_MODEL secret (e.g. "gpt-5-nano" for even lower cost).
 DEFAULT_OPENAI_MODEL = "gpt-5-mini"
+
+# Limits on what is carried from one turn to the next. The whole history is re-sent
+# to the LLM on every call, so without these the cost of a chat grows without bound.
+MAX_HISTORY_TURNS = 10
+MAX_HISTORY_TOOL_CHARS = 1500
 
 
 class AgentState(TypedDict):
@@ -159,6 +166,42 @@ def _is_japanese(text: str) -> bool:
     return False
 
 
+def _without_map_data(message: BaseMessage) -> BaseMessage:
+    """Return ``message`` without the UI-only MAP_DATA block, if it has one."""
+    if isinstance(message, ToolMessage) and isinstance(message.content, str):
+        content = strip_map_data(message.content)
+        if content != message.content:
+            return message.model_copy(update={"content": content})
+    return message
+
+
+def _compact_history(messages: Sequence[BaseMessage]) -> list:
+    """
+    Shrink a finished conversation before storing it for the next turn.
+
+    Keeps the last MAX_HISTORY_TURNS user turns. Cutting only at a user message means
+    a tool result is never separated from the tool call it answers, which the OpenAI
+    API would reject.
+    """
+    turn_starts = [i for i, m in enumerate(messages) if isinstance(m, HumanMessage)]
+    if len(turn_starts) > MAX_HISTORY_TURNS:
+        messages = messages[turn_starts[-MAX_HISTORY_TURNS]:]
+
+    compacted = []
+    for message in messages:
+        message = _without_map_data(message)
+        if (
+            isinstance(message, ToolMessage)
+            and isinstance(message.content, str)
+            and len(message.content) > MAX_HISTORY_TOOL_CHARS
+        ):
+            message = message.model_copy(
+                update={"content": message.content[:MAX_HISTORY_TOOL_CHARS] + "..."}
+            )
+        compacted.append(message)
+    return compacted
+
+
 def create_sake_agent(
     openai_api_key: str,
     tavily_api_key: str,
@@ -221,11 +264,11 @@ def create_sake_agent(
 
     def call_model(state: AgentState):
         """Call the LLM with the current state."""
-        messages = state["messages"]
+        messages = [_without_map_data(m) for m in state["messages"]]
 
         # Add system message if not already present
         if not any(isinstance(m, SystemMessage) for m in messages):
-            messages = [SystemMessage(content=SAKE_GUIDE_SYSTEM_PROMPT)] + list(messages)
+            messages = [SystemMessage(content=SAKE_GUIDE_SYSTEM_PROMPT)] + messages
 
         return {"messages": [llm_with_tools.invoke(messages)]}
 
@@ -291,12 +334,15 @@ def run_sake_agent(
         "language": language,
     })
 
-    # Extract the final response
+    # Extract the final response. Only this turn's messages may supply the answer:
+    # searching the whole history would replay an earlier place search (and its map)
+    # as the reply to every later question.
     final_messages = result["messages"]
+    turn_messages = final_messages[len(messages):]
 
     # Get the last AI message
     response_text = ""
-    for msg in reversed(final_messages):
+    for msg in reversed(turn_messages):
         if isinstance(msg, AIMessage) and msg.content:
             response_text = msg.content
             break
@@ -304,9 +350,7 @@ def run_sake_agent(
     # CRITICAL: For location queries, use the TOOL's output directly instead of LLM's summary
     # The LLM often generates its own location list from its knowledge, which doesn't match
     # the actual Google Places results in MAP_DATA. This causes text/map mismatch.
-    # IMPORTANT: Iterate in REVERSE to get the MOST RECENT ToolMessage, not old ones from history
-    import re
-    for msg in reversed(final_messages):
+    for msg in reversed(turn_messages):
         if isinstance(msg, ToolMessage) and msg.content:
             content = msg.content
             if "MAP_DATA_START" in content and "MAP_DATA_END" in content:
@@ -316,6 +360,6 @@ def run_sake_agent(
                 break
 
     # Update chat history
-    new_history = list(final_messages)
+    new_history = _compact_history(final_messages)
 
     return response_text, new_history
