@@ -5,6 +5,8 @@ Everything runs offline: only the Google HTTP layer and the LLM are faked.
 Run with: python -m pytest
 """
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import googlemaps
@@ -150,6 +152,60 @@ def test_llm_never_sees_map_data(monkeypatch, details_requests):
     tool_text = prompts[1][-1].content
     assert "Sake locations in Tokyo" in tool_text
     assert "MAP_DATA" not in tool_text
+
+
+def test_default_model_request_and_reply(monkeypatch):
+    """Real OpenAI client against a local server speaking the Responses API format."""
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append((self.path, body))
+            if len(requests) == 1:
+                item = {"type": "function_call", "id": "fc_1", "call_id": "c1",
+                        "name": "get_sake_rankings", "arguments": "{}", "status": "completed"}
+            else:
+                item = {"type": "message", "id": f"msg_{len(requests)}", "role": "assistant",
+                        "status": "completed",
+                        "content": [{"type": "output_text", "text": "新政です", "annotations": []}]}
+            reasoning = {"type": "reasoning", "id": f"rs_{len(requests)}", "summary": []}
+            reply = json.dumps({
+                "id": f"resp_{len(requests)}", "object": "response", "created_at": 0, "status": "completed",
+                "model": body["model"], "output": [reasoning, item],
+                "parallel_tool_calls": True, "tool_choice": "auto", "tools": [],
+            }).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(reply)))
+            self.end_headers()
+            self.wfile.write(reply)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("OPENAI_BASE_URL", f"http://127.0.0.1:{server.server_port}/v1")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    try:
+        agent = sake_agent.create_sake_agent("sk-x", "tvly-x")
+        response, history = run_sake_agent(agent, "人気の日本酒は？")
+        follow_up, _ = run_sake_agent(agent, "他には？", history)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert response == follow_up == "新政です"
+    path, body = requests[0]
+    assert path == "/v1/responses"
+    assert body["model"] == sake_agent.DEFAULT_OPENAI_MODEL
+    assert body["reasoning"]["effort"] == "low"
+    assert "temperature" not in body
+    assert len(body["tools"]) == 8
+    outputs = [i for i in requests[1][1]["input"] if i.get("type") == "function_call_output"]
+    assert outputs and outputs[0]["call_id"] == "c1"
 
 
 def test_map_data_helpers():

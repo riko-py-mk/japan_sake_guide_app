@@ -10,7 +10,7 @@ A Streamlit web application that uses an AI agent to help users discover and lea
 
 - **Frontend**: Streamlit
 - **Agent Framework**: LangGraph (from LangChain)
-- **LLM**: OpenAI GPT-5 mini (default; override with the `OPENAI_MODEL` secret)
+- **LLM**: OpenAI GPT-6 Luna (default; override with the `OPENAI_MODEL` secret)
 - **Web Search**: Tavily API (also used for social media content search)
 - **Deployment**: Streamlit Cloud
 
@@ -80,6 +80,10 @@ Key components:
 - `AgentState`: TypedDict with `messages` and `language`
 - `create_sake_agent()`: Builds and compiles the LangGraph workflow
 - `run_sake_agent()`: Executes agent with user message
+
+**LLM calls use the Responses API** (`use_responses_api=True`), because GPT-6 models accept
+tools on Chat Completions only with reasoning off. Message `content` is therefore a list of
+blocks; read `message.text` when you need a string.
 
 ### Ranking Data Pipeline
 
@@ -179,7 +183,7 @@ def new_tool_name(param: str) -> str:
 Required secrets (in `.streamlit/secrets.toml` or Streamlit Cloud):
 ```toml
 OPENAI_API_KEY = "sk-..."
-OPENAI_MODEL = "gpt-5-mini"  # Optional; default shown
+OPENAI_MODEL = "gpt-6-luna"  # Optional; default shown
 TAVILY_API_KEY = "tvly-..."
 GOOGLE_MAPS_API_KEY = "AIza..."  # Optional but required for map features (server-side calls)
 GOOGLE_MAPS_BROWSER_KEY = "AIza..."  # Optional; key exposed in the map page, defaults to the one above

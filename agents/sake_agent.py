@@ -19,9 +19,10 @@ from utils.map_data import strip_map_data
 
 from .tools import create_sake_tools
 
-# Cheap, tool-calling-capable default. GPT-4o is being retired from the API.
-# Override with the OPENAI_MODEL secret (e.g. "gpt-5-nano" for even lower cost).
-DEFAULT_OPENAI_MODEL = "gpt-5-mini"
+# Cheap, tool-calling-capable default. OpenAI retires models regularly, after which
+# every request fails with a 404: check https://platform.openai.com/docs/deprecations
+# Override without a code change via the OPENAI_MODEL secret.
+DEFAULT_OPENAI_MODEL = "gpt-6-luna"
 
 # Limits on what is carried from one turn to the next. The whole history is re-sent
 # to the LLM on every call, so without these the cost of a chat grows without bound.
@@ -223,14 +224,19 @@ def create_sake_agent(
         Compiled LangGraph agent
     """
     # Create the LLM
-    # GPT-5-family models are reasoning models: they reject a custom
-    # temperature, so none is passed. Low reasoning effort keeps latency and
-    # token cost down; tool routing still works well at this level.
-    llm_kwargs = {"model": model, "api_key": openai_api_key}
-    if model.startswith(("gpt-5", "o1", "o3", "o4")):
-        llm_kwargs["reasoning_effort"] = "low"
-    else:
+    # Reasoning models (everything after GPT-4) get no custom temperature. Low
+    # reasoning effort keeps latency and token cost down.
+    # The Responses API is required: on Chat Completions, GPT-6 models accept tools
+    # only with reasoning turned off.
+    llm_kwargs = {
+        "model": model,
+        "api_key": openai_api_key,
+        "use_responses_api": True,
+    }
+    if model.startswith(("gpt-3", "gpt-4")):
         llm_kwargs["temperature"] = 0.7
+    else:
+        llm_kwargs["reasoning_effort"] = "low"
     llm = ChatOpenAI(**llm_kwargs)
 
     # Create tools from tools.py
@@ -343,8 +349,9 @@ def run_sake_agent(
     # Get the last AI message
     response_text = ""
     for msg in reversed(turn_messages):
-        if isinstance(msg, AIMessage) and msg.content:
-            response_text = msg.content
+        # .text, not .content: the Responses API returns a list of content blocks
+        if isinstance(msg, AIMessage) and msg.text:
+            response_text = str(msg.text)
             break
 
     # CRITICAL: For location queries, use the TOOL's output directly instead of LLM's summary
