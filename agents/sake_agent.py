@@ -203,7 +203,9 @@ def _compact_history(messages: Sequence[BaseMessage]) -> list:
     return compacted
 
 
-def create_llm(api_key: str, model: str = DEFAULT_OPENAI_MODEL) -> ChatOpenAI:
+def create_llm(
+    api_key: str, model: str = DEFAULT_OPENAI_MODEL, reasoning_effort: str = "low"
+) -> ChatOpenAI:
     """Create the chat model used by the agent and the photo analysis."""
     # Reasoning models (everything after GPT-4) get no custom temperature. Low
     # reasoning effort keeps latency and token cost down.
@@ -217,7 +219,7 @@ def create_llm(api_key: str, model: str = DEFAULT_OPENAI_MODEL) -> ChatOpenAI:
     if model.startswith(("gpt-3", "gpt-4")):
         llm_kwargs["temperature"] = 0.7
     else:
-        llm_kwargs["reasoning_effort"] = "low"
+        llm_kwargs["reasoning_effort"] = reasoning_effort
     return ChatOpenAI(**llm_kwargs)
 
 

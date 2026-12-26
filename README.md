@@ -130,6 +130,8 @@ japan_sake_guide_app/
     ├── photo_image.py     # Photo clean-up and date taken (EXIF)
     ├── photo_map.py       # Sake Photo Map tab
     ├── photo_store.py     # Photo storage in a GitHub repository
+    ├── sake_brands.py     # Known brands, to check names read from labels
+    ├── sake_brands.json   # Sakenowa brand list (refreshed daily)
     ├── sake_network.py    # Sake network graph visualization (streamlit-agraph)
     └── sake_ranking_fallback.json  # Cached sake ranking data (refreshed daily)
 ```
@@ -202,7 +204,8 @@ japan_sake_guide_app/
 
 ### Sake Photo Map (Optional) | 日本酒フォトマップ
 
-Visitors upload a bottle photo. The app reads the label, looks the sake up on the web and,
+Visitors upload a bottle photo. The app reads the label, checks the name against Sakenowa's
+list of about 3,300 brands (with a second look at the photo), looks the sake up on the web and,
 after the visitor has checked the details, shows the photo on the map at the brewery's
 address. Photos are stored in a GitHub repository, because Streamlit Cloud erases local
 files on restart.
@@ -227,8 +230,9 @@ Good to know:
 - Published photos are visible to everyone at once. GPS and other hidden data is removed.
 - Deleting a photo removes it from the app, but **it stays in the repository's git history**.
   For a complete removal, delete the `sake-photos` branch or the repository.
-- To limit cost, each visitor session can analyse 10 photos and the whole app 100 per day
-  (`MAX_ANALYSES_...` in `utils/photo_map.py`).
+- To limit cost, each visitor session can run 20 photo analyses or repeated searches, and
+  the whole app 100 per day (`MAX_ANALYSES_...` in `utils/photo_map.py`).
+- To measure label reading on your own photos, see `scripts/evaluate_photo_labels.py`.
 
 ### Instagram API (Optional)
 For enhanced Instagram search:
