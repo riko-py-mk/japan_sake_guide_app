@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import re
+import sys
 import threading
 from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,6 +27,7 @@ from agents import photo_analysis as pa
 from utils import photo_map, photo_store
 from utils.photo_image import PhotoError, prepare_photo, season_of, today
 from utils.photo_store import GitHubPhotoStore, PhotoStoreError
+from utils.sake_brands import Brand, exact_brands, same_brewery, similar_brands
 
 APP = str(Path(__file__).parent / "app.py")
 
@@ -150,6 +152,12 @@ def make_entry(entry_id="a", taken="2025-12-20", uploaded="2025-12-21T10:00:00+0
     }
 
 
+def option_number(messages, name):
+    """Number under which ``name`` was offered in the brand check, 0 if it was not."""
+    found = re.search(rf"^(\d+)\. {name} \(", messages[1].content[0]["text"], re.M)
+    return int(found[1]) if found else 0
+
+
 class FakeLLM:
     """Returns prepared structured outputs and records the prompts."""
 
@@ -157,9 +165,12 @@ class FakeLLM:
         self.prompts = {}
         self.replies = {
             pa.LabelReading: pa.LabelReading(
-                is_sake_bottle=True, label_text="獺祭", sake_name="獺祭", brewery=""),
+                is_sake_bottle=True, label_text="獺祭", romaji="DASSAI",
+                brand_candidates=["獺祭"], grade="純米大吟醸", brewery=""),
+            pa.LabelMatch: lambda messages: pa.LabelMatch(number=option_number(messages, "獺祭")),
             pa.SakeFacts: pa.SakeFacts(
-                brewery="旭酒造株式会社", address="山口県岩国市周東町獺越2167-4",
+                describes_sake=True,
+                brewery="株式会社獺祭", address="山口県岩国市周東町獺越2167-4",
                 summary_ja="華やかな香り。", summary_en="Fruity aroma."),
             pa.PageComment: pa.PageComment(ja="新しい獺祭です。", en="A new Dassai."),
         }
@@ -171,7 +182,8 @@ class FakeLLM:
         class Runner:
             def invoke(self, messages):
                 llm.prompts[schema] = messages
-                return llm.replies[schema]
+                reply = llm.replies[schema]
+                return reply(messages) if callable(reply) else reply
 
         return Runner()
 
@@ -273,12 +285,123 @@ def test_wrong_repo_is_an_error_not_an_empty_map(github):
 
 def test_analysis_fills_company_address_and_position():
     llm = FakeLLM()
-    result = pa.analyze_photo(llm, FakeTavily(), FakeMaps(), b"jpeg")
-    assert (result.sake_name, result.brewery) == ("獺祭", "旭酒造株式会社")
+    result = pa.analyze_photo(llm, llm, FakeTavily(), FakeMaps(), b"jpeg")
+    assert result.confirmed
+    assert (result.sake_name, result.brewery) == ("獺祭", "株式会社獺祭")
     assert result.address.startswith("山口県")
     assert (result.location.lat, result.location.place_id) == (34.1, "PID")
     assert result.sources == [{"title": "旭酒造", "url": "https://example.com/a"}]
     assert "data:image/jpeg;base64," in str(llm.prompts[pa.LabelReading])
+
+
+# -- Brand check ------------------------------------------------------------
+
+NAGURAYAMA = Brand("名倉山", "名倉山酒造", "福島県")
+
+
+def misread_label(**extra):
+    """The real case that prompted this: 名倉山 in brush strokes, read as 長良山."""
+    return pa.LabelReading(**{
+        "is_sake_bottle": True, "label_text": "純米大吟醸 一回火入れ", "romaji": "NAGURAYAMA",
+        "brand_candidates": ["長良山", "名倉山"], "grade": "純米大吟醸", "brewery": "", **extra,
+    })
+
+
+def nagurayama_facts(**extra):
+    return pa.SakeFacts(**{
+        "describes_sake": True, "brewery": "名倉山酒造株式会社", "address": "会津若松市千石町2-46",
+        "summary_ja": "会津の酒。", "summary_en": "Sake from Aizu.", **extra,
+    })
+
+
+def test_brand_lookup():
+    assert exact_brands("名倉山") == [NAGURAYAMA]
+    assert exact_brands("長良山") == []
+    assert similar_brands(["長良山", "名倉山"])[0] == NAGURAYAMA
+    assert similar_brands(["名倉山 純米大吟醸"])[0] == NAGURAYAMA
+    # Grades on the label are not offered as brands
+    names = {b.name for b in similar_brands(["長良山"], "純米大吟醸 純米")}
+    assert not names & {"純米大吟醸", "純米"}
+    assert same_brewery("名倉山酒造株式会社", "名倉山酒造")
+    assert not same_brewery("名倉山酒造", "") and not same_brewery("株式会社", "株式会社")
+
+
+def test_misreading_is_corrected_by_the_second_look():
+    llm = FakeLLM(replies={
+        pa.LabelReading: misread_label(),
+        pa.LabelMatch: lambda m: pa.LabelMatch(number=option_number(m, "名倉山")),
+        pa.SakeFacts: nagurayama_facts(),
+    })
+    result = pa.analyze_photo(llm, llm, FakeTavily(), FakeMaps(), b"jpeg")
+    assert result.confirmed
+    assert (result.sake_name, result.brewery) == ("名倉山", "名倉山酒造株式会社")
+    assert result.address == "福島県会津若松市千石町2-46"
+    assert "data:image" in str(llm.prompts[pa.LabelMatch])
+    assert NAGURAYAMA not in result.alternatives
+
+
+def test_unconfirmed_name_is_not_searched():
+    llm = FakeLLM(replies={
+        pa.LabelReading: misread_label(brand_candidates=["長良山"]),
+        pa.LabelMatch: pa.LabelMatch(number=0),
+    })
+    result = pa.analyze_photo(llm, llm, FakeTavily(), FakeMaps(), b"jpeg")
+    assert not result.confirmed and result.alternatives
+    assert (result.sake_name, result.brewery, result.summary_ja) == ("長良山", "", "")
+    assert pa.SakeFacts not in llm.prompts
+
+
+def test_brand_and_brewery_together_need_no_second_look():
+    llm = FakeLLM(replies={
+        pa.LabelReading: misread_label(brand_candidates=["名倉山"], brewery="名倉山酒造株式会社")})
+    _, brand, _ = pa.identify_sake(llm, b"jpeg")
+    assert brand == NAGURAYAMA and pa.LabelMatch not in llm.prompts
+
+
+@pytest.mark.parametrize("number", [-1, 99])
+def test_invalid_option_numbers_are_ignored(number):
+    llm = FakeLLM(replies={
+        pa.LabelReading: misread_label(), pa.LabelMatch: pa.LabelMatch(number=number)})
+    assert pa.identify_sake(llm, b"jpeg")[1] is None
+
+
+def test_search_results_about_something_else_are_dropped():
+    llm = FakeLLM(replies={pa.SakeFacts: nagurayama_facts(
+        describes_sake=False, summary_ja="検索結果には情報がありません。", brewery="小町酒造")})
+    result = pa.look_up_sake(llm, FakeTavily(), FakeMaps(), "名倉山")
+    assert (result.brewery, result.summary_ja, result.sources) == ("名倉山酒造", "", [])
+
+
+def test_web_cannot_move_a_known_brand():
+    llm = FakeLLM(replies={pa.SakeFacts: nagurayama_facts(
+        brewery="小町酒造株式会社", address="岐阜県各務原市蘇原伊吹町2-15")})
+    result = pa.look_up_sake(llm, FakeTavily(), FakeMaps(), "名倉山")
+    assert result.brewery == "名倉山酒造"
+    # The wrong address is dropped, and the place found is not in Fukushima either
+    assert (result.address, result.location) == ("", None)
+
+
+def test_name_shared_by_breweries_needs_the_brewery(monkeypatch):
+    brands = [Brand("泉", "甲酒造", "福島県"), Brand("泉", "乙酒造", "岐阜県")]
+    monkeypatch.setattr("utils.sake_brands.load_brands", lambda: brands)
+    llm = FakeLLM(replies={pa.SakeFacts: nagurayama_facts(brewery="", address="")})
+    assert pa.look_up_sake(llm, FakeTavily(), FakeMaps(), "泉").alternatives == brands
+    result = pa.look_up_sake(llm, FakeTavily(), FakeMaps(), "泉", "乙酒造")
+    assert (result.brewery, result.alternatives) == ("乙酒造", brands[:1])
+
+
+def test_evaluation_script_counts_both_steps(tmp_path):
+    sys.path.insert(0, str(Path(__file__).parent / "scripts"))
+    from evaluate_photo_labels import evaluate
+
+    (tmp_path / "a.jpg").write_bytes(make_photo())
+    (tmp_path / "labels.csv").write_text("file,sake_name\na.jpg,名倉山\n", encoding="utf-8")
+    llm = FakeLLM(replies={
+        pa.LabelReading: misread_label(),
+        pa.LabelMatch: lambda m: pa.LabelMatch(number=option_number(m, "名倉山")),
+    })
+    assert evaluate(llm, tmp_path) == {
+        "photos": 1, "first": 0, "checked": 1, "wrong_but_confirmed": 0}
 
 
 def test_position_follows_the_address(monkeypatch):
@@ -355,7 +478,7 @@ def test_upload_check_publish_and_delete(app, github):
                            make_photo(), make_photo(size=(9, 9)), None)
     at = upload(app.run(), make_photo("2024:12:30 10:00:00"))
     assert not at.exception and not at.error
-    assert [t.value for t in at.text_input[:3]] == ["獺祭", "旭酒造株式会社", "山口県岩国市周東町獺越2167-4"]
+    assert [t.value for t in at.text_input[:3]] == ["獺祭", "株式会社獺祭", "山口県岩国市周東町獺越2167-4"]
     assert at.date_input[0].value == date(2024, 12, 30)
     assert len(make_store(github).load()["entries"]) == 1  # nothing is public yet
 
@@ -379,10 +502,42 @@ def test_upload_check_publish_and_delete(app, github):
 
 def test_non_sake_photo_is_rejected(app, github):
     app.llm.replies[pa.LabelReading] = pa.LabelReading(
-        is_sake_bottle=False, label_text="", sake_name="", brewery="")
+        is_sake_bottle=False, label_text="", romaji="", brand_candidates=[], grade="", brewery="")
     at = upload(app.run(), make_photo())
     assert at.warning and "地図に公開" not in [b.label for b in at.button]
     assert not github.refs
+
+
+def test_correcting_a_misread_name(app, github):
+    app.llm.replies.update({
+        pa.LabelReading: misread_label(brand_candidates=["長良山"]),
+        pa.LabelMatch: pa.LabelMatch(number=0),
+        pa.SakeFacts: nagurayama_facts(),
+    })
+    at = upload(app.run(), make_photo("2024:11:10 10:00:00"))
+    assert any("確認できません" in w.value for w in at.warning)
+    at.text_input[0].set_value("名倉山")
+    at.date_input[0].set_value(date(2024, 11, 9))
+    button(at, "再検索").click().run()
+    assert not at.exception and not at.error and not at.warning
+    assert [t.value for t in at.text_input[:3]] == [
+        "名倉山", "名倉山酒造株式会社", "福島県会津若松市千石町2-46"]
+    assert at.date_input[0].value == date(2024, 11, 9)
+
+    button(at, "地図に公開").click().run()
+    entry = make_store(github).load()["entries"][0]
+    assert (entry["sake_name"], entry["summary_ja"]) == ("名倉山", "会津の酒。")
+
+
+def test_choosing_another_brand(app):
+    app.llm.replies.update({
+        pa.LabelReading: misread_label(), pa.LabelMatch: pa.LabelMatch(number=0),
+        pa.SakeFacts: nagurayama_facts(),
+    })
+    at = upload(app.run(), make_photo())
+    next(b for b in at.button if b.label.startswith("名倉山")).click().run()
+    assert at.text_input[0].value == "名倉山" and not at.warning
+    assert not any(b.label.startswith("名倉山") for b in at.button)
 
 
 def test_analysis_limit(app, monkeypatch):

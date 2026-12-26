@@ -31,7 +31,7 @@ jobs:
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add utils/sake_ranking_fallback.json
+          git add utils/sake_ranking_fallback.json utils/sake_brands.json
           # Only commit when the file actually changed
           git diff --cached --quiet || \
             git commit -m "chore: update sake rankings $(date -u +%Y-%m-%d) [skip ci]"

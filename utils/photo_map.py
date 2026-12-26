@@ -20,6 +20,7 @@ from agents.photo_analysis import (
     PhotoAnalysis,
     analyze_photo,
     locate_brewery,
+    look_up_sake,
     write_comment,
 )
 from agents.sake_agent import DEFAULT_OPENAI_MODEL, create_llm
@@ -37,12 +38,14 @@ from .photo_image import (
     today,
 )
 from .photo_store import DEFAULT_BRANCH, GitHubPhotoStore, PhotoStoreError
+from .sake_brands import Brand
 
 # Each analysis costs OpenAI, Tavily and Google calls, and anyone can upload
-MAX_ANALYSES_PER_SESSION = 10
+MAX_ANALYSES_PER_SESSION = 20  # photo analyses and repeated searches
 MAX_ANALYSES_PER_DAY = 100
 MAX_ON_MAP = 200
 RECENT_COUNT = 6
+MAX_ALTERNATIVES = 6
 REQUIRED_SECRETS = (
     "PHOTO_GITHUB_TOKEN", "PHOTO_GITHUB_REPO", "GOOGLE_MAPS_API_KEY",
 )
@@ -146,10 +149,25 @@ def past_same_season(latest: dict, entries: List[dict]) -> List[dict]:
 # Upload
 # ---------------------------------------------------------------------------
 
-def _llm():
+def _llm(reasoning_effort: str = "low"):
     return create_llm(
-        st.secrets["OPENAI_API_KEY"], st.secrets.get("OPENAI_MODEL", "") or DEFAULT_OPENAI_MODEL
+        st.secrets["OPENAI_API_KEY"],
+        st.secrets.get("OPENAI_MODEL", "") or DEFAULT_OPENAI_MODEL,
+        reasoning_effort,
     )
+
+
+def _tavily() -> TavilyClient:
+    return TavilyClient(api_key=st.secrets["TAVILY_API_KEY"])
+
+
+def _limit_reached() -> bool:
+    """Take one analysis slot; show a message and return True if there is none left."""
+    if _take_analysis_slot():
+        return False
+    st.warning(_t("本日の解析上限に達しました。明日またお試しください。",
+                  "The upload limit has been reached. Please try again tomorrow."))
+    return True
 
 
 def _gmaps() -> googlemaps.Client:
@@ -170,17 +188,15 @@ def _analyze_upload(data: bytes, digest: str) -> None:
         )
         return
 
-    if not _take_analysis_slot():
-        st.warning(_t("本日の解析上限に達しました。明日またお試しください。",
-                      "The upload limit has been reached. Please try again tomorrow."))
+    if _limit_reached():
         return
 
     with st.spinner(_t("ラベルを読み取り、ウェブで調べています…",
                        "Reading the label and searching the web…")):
         try:
+            # Reading brush calligraphy needs more thought than summarising
             analysis = analyze_photo(
-                _llm(), TavilyClient(api_key=st.secrets["TAVILY_API_KEY"]),
-                _gmaps(), prepared.photo,
+                _llm("medium"), _llm(), _tavily(), _gmaps(), prepared.analysis
             )
         except Exception as e:
             print(f"Photo map: analysis failed: {type(e).__name__}: {e}")
@@ -194,8 +210,63 @@ def _analyze_upload(data: bytes, digest: str) -> None:
         return
     st.session_state.photo_draft = {
         "digest": digest, "prepared": prepared, "analysis": analysis,
+        "taken_on": prepared.taken_on, "revision": 0,
     }
     st.rerun()  # replaces the button with the form
+
+
+def _search_again(draft: dict, sake_name: str, brewery: str = "", address: str = "",
+                  brand: Optional[Brand] = None) -> None:
+    """Refill the draft for a corrected name. A typed address is kept."""
+    if not sake_name.strip():
+        st.error(_t("銘柄を入力してください。", "Please enter the sake name."))
+        return
+    if _limit_reached():
+        return
+    before = draft["analysis"]
+    with st.spinner(_t("ウェブで調べています…", "Searching the web…")):
+        try:
+            analysis = look_up_sake(
+                _llm(), _tavily(), _gmaps(), sake_name.strip(), brewery.strip(), before.grade, brand
+            )
+            if address.strip():
+                analysis.address = address.strip()
+                analysis.location = locate_brewery(_gmaps(), analysis.brewery, analysis.address)
+        except Exception as e:
+            print(f"Photo map: search failed: {type(e).__name__}: {e}")
+            st.error(_t("検索に失敗しました。時間をおいて再度お試しください。",
+                        "The search failed. Please try again later."))
+            return
+    # Breweries sharing the name first, then what the label looked like
+    options = analysis.alternatives + before.alternatives
+    analysis.alternatives = [
+        b for b in dict.fromkeys(options) if b.name != analysis.sake_name or b in analysis.alternatives
+    ]
+    draft["analysis"] = analysis
+    draft["revision"] += 1  # new widget keys, so the form shows the new values
+    st.rerun()
+
+
+def _render_alternatives(draft: dict) -> None:
+    """Notice for unconfirmed names, and buttons for other brands it could be."""
+    analysis = draft["analysis"]
+    if not analysis.confirmed:
+        st.warning(_t(
+            "銘柄を確認できませんでした。正しい銘柄を選ぶか、入力して「再検索」を押してください。",
+            "The sake could not be confirmed. Choose the right one, or type its name and "
+            "press “Search again”.",
+        ))
+    options = analysis.alternatives[:MAX_ALTERNATIVES]
+    if not options:
+        return
+    with st.expander(_t("別の銘柄ですか？", "Is it a different sake?"), expanded=not analysis.confirmed):
+        columns = st.columns(2)
+        for i, brand in enumerate(options):
+            details = " / ".join(part for part in (brand.brewery, brand.prefecture) if part)
+            label = _plain(brand.name) + (f" ({_plain(details)})" if details else "")
+            key = f"photo_option_{draft['revision']}_{i}"
+            if columns[i % 2].button(label, key=key):
+                _search_again(draft, brand.name, brand=brand)
 
 
 def _publish(prepared: PreparedPhoto, analysis: PhotoAnalysis, sake_name: str,
@@ -287,16 +358,18 @@ def _render_upload() -> None:
         return
 
     prepared, analysis = draft["prepared"], draft["analysis"]
+    _render_alternatives(draft)
+    key = f"photo_{digest[:8]}_{draft['revision']}"
     picture, details = st.columns([1, 2])
     picture.image(prepared.photo)
     with details.form("photo_details"):
         st.markdown(_t("**内容を確認して公開してください**", "**Check the details, then publish**"))
-        sake_name = st.text_input(_t("銘柄", "Sake"), analysis.sake_name, max_chars=100)
-        brewery = st.text_input(_t("蔵元（会社名）", "Brewery (company)"), analysis.brewery, max_chars=100)
-        address = st.text_input(_t("蔵元の住所", "Brewery address"), analysis.address, max_chars=200)
+        sake_name = st.text_input(_t("銘柄", "Sake"), analysis.sake_name, max_chars=100, key=f"{key}_name")
+        brewery = st.text_input(_t("蔵元（会社名）", "Brewery (company)"), analysis.brewery, max_chars=100, key=f"{key}_brewery")
+        address = st.text_input(_t("蔵元の住所", "Brewery address"), analysis.address, max_chars=200, key=f"{key}_address")
         taken_on = st.date_input(
-            _t("撮影日", "Date taken"), prepared.taken_on,
-            min_value=EARLIEST_DATE, max_value=today(),
+            _t("撮影日", "Date taken"), draft["taken_on"],
+            min_value=EARLIEST_DATE, max_value=today(), key=f"{key}_date",
         )
         if not prepared.taken_on:
             st.caption(_t("写真に撮影日の情報がありません。わかる場合は入力してください。",
@@ -304,7 +377,27 @@ def _render_upload() -> None:
         summary = _t(analysis.summary_ja, analysis.summary_en)
         if summary:
             st.markdown(_plain(summary))
-        publish = st.form_submit_button(_t("地図に公開", "Publish on the map"), type="primary")
+        else:
+            st.caption(_t("この日本酒の説明は見つかりませんでした。銘柄が正しいか確認してください。",
+                          "No description of this sake was found. Please check the name."))
+        st.caption(_t("銘柄や蔵元を直したら「再検索」で情報を更新できます。",
+                      "After correcting the sake or brewery, use “Search again” to update the details."))
+        search_column, publish_column = st.columns(2)
+        search = search_column.form_submit_button(_t("再検索", "Search again"))
+        publish = publish_column.form_submit_button(
+            _t("地図に公開", "Publish on the map"), type="primary"
+        )
+
+    if search:
+        draft["taken_on"] = taken_on
+        renamed = sake_name.strip() != analysis.sake_name
+        # Details left over from the previous name must not steer the new search
+        _search_again(
+            draft, sake_name,
+            "" if renamed and brewery.strip() == analysis.brewery else brewery,
+            "" if address.strip() == analysis.address else address,
+        )
+        return
 
     if publish and _publish(prepared, analysis, sake_name, brewery, address, taken_on):
         st.session_state.pop("photo_draft", None)

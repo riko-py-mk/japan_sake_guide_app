@@ -41,6 +41,7 @@ japan_sake_guide_app/
     ├── photo_image.py     # Photo clean-up, EXIF date taken, seasons
     ├── photo_map.py       # Sake Photo Map tab (upload, map, comment, gallery, admin)
     ├── photo_store.py     # Photos stored on a branch of a GitHub repository
+    ├── sake_brands.py     # Lookup in sake_brands.json, to check names read from labels
     └── maps_links.py      # Google Maps URL builders (place pages, directions)
 ```
 
@@ -92,7 +93,8 @@ blocks; read `message.text` when you need a string.
 ### Ranking Data Pipeline
 
 `scripts/update_sake_rankings.py` runs daily (05:00 JST, GitHub Actions) against the
-sakenowa API and commits `utils/sake_ranking_fallback.json`. The app never calls that
+sakenowa API and commits `utils/sake_ranking_fallback.json` and `utils/sake_brands.json`
+(all brands, for checking labels). The app never calls that
 API at request time — both the network graph and the `get_sake_rankings` tool read the
 committed snapshot.
 
@@ -137,9 +139,16 @@ Run `pip install pytest && python -m pytest` after changing any of this.
 
 ### Sake Photo Map
 
-Flow: `prepare_photo()` → `analyze_photo()` (OCR → Tavily → summary → position) → the user
-checks the form → `GitHubPhotoStore.add()`. Nothing is public before the user publishes.
+Flow: `prepare_photo()` → `analyze_photo()` (OCR → brand check → Tavily → summary →
+position) → the user checks the form, optionally searching again → `GitHubPhotoStore.add()`. Nothing is public before the user publishes.
 
+- **Never trust a single label reading.** Calligraphy is misread (名倉山 became 長良山), so
+  `identify_sake()` collects several readings, looks them up in `utils/sake_brands.json`
+  and shows the photo to the model again with those options. Do not simply take the most
+  similar name: for 長良山 that is 長良川, another brewery's sake.
+- An unconfirmed name without a legible brewery is not searched on the web, since that
+  yields convincing but wrong details. The user picks or types the name instead.
+- Measure changes to prompts or models with `scripts/evaluate_photo_labels.py`.
 - Photos live on their own branch (`sake-photos`), never the deployed one, since Streamlit
   Cloud redeploys on each push. Every change is one atomic commit, retried on conflict.
 - The marker position comes from the brewery's **address**. The Google place found by name

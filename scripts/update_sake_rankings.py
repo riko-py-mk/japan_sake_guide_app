@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-Fetch the current sakenowa.com rankings and write utils/sake_ranking_fallback.json.
+Fetch the current sakenowa.com rankings and write utils/sake_ranking_fallback.json,
+plus the list of all brands (utils/sake_brands.json) used to check bottle labels.
 
 Invoked daily by the update-sake-rankings GitHub Actions workflow (05:00 JST).
 The Streamlit app reads this pre-built file directly; it makes no live API calls.
@@ -14,11 +15,12 @@ import sys
 import time
 from datetime import date
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import requests
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+from utils.sake_brands import BRANDS_PATH  # noqa: E402
 from utils.sake_rankings import (  # noqa: E402
     FALLBACK_FLAVOR,
     FLAVOR_AXES,
@@ -28,6 +30,7 @@ from utils.sake_rankings import (  # noqa: E402
 SAKENOWA_API_BASE = "https://muro.sakenowa.com/sakenowa-data/api"
 OUTPUT_PATH = Path(__file__).parent.parent / "utils" / "sake_ranking_fallback.json"
 DEFAULT_TOP_N = 50
+MIN_BRANDS = 1000  # fewer means the API response changed; keep the old list
 
 _SPARKLING_KEYWORDS = frozenset(
     ["スパークリング", "発泡", "微発泡", "Sparkling", "sparkling", "awa"]
@@ -61,8 +64,31 @@ def fetch(url: str, retries: int = 3, timeout: int = 15) -> dict:
     raise last_exc
 
 
-def build_entries(top_n: int) -> List[Dict]:
-    """Fetch all required sakenowa endpoints and return a ranked entry list."""
+def build_brand_list(brands: dict, breweries: dict, areas: dict) -> List[List[str]]:
+    """Return ``[brand, brewery, prefecture]`` rows, sorted so that diffs stay small."""
+    rows = set()
+    for brand in brands.values():
+        brewery = breweries.get(brand.get("breweryId"), {})
+        area = areas.get(brewery.get("areaId"), {})
+        if brand.get("name"):
+            rows.add((brand["name"], brewery.get("name", ""), area.get("name", "")))
+    return [list(row) for row in sorted(rows)]
+
+
+def write_brand_list(rows: List[List[str]]) -> None:
+    if len(rows) < MIN_BRANDS:
+        print(f"WARNING: only {len(rows)} brands received; keeping the old list", file=sys.stderr)
+        return
+    lines = ",\n".join(json.dumps(row, ensure_ascii=False) for row in rows)
+    BRANDS_PATH.write_text(
+        f'{{"source": "Sakenowa (https://sakenowa.com)", "brands": [\n{lines}\n]}}\n',
+        encoding="utf-8",
+    )
+    print(f"Written {len(rows)} brands to {BRANDS_PATH}")
+
+
+def build_entries(top_n: int) -> Tuple[List[Dict], List[List[str]]]:
+    """Fetch all required sakenowa endpoints. Returns (ranked entries, all brands)."""
     print("Fetching brands …")
     brands_data = fetch(f"{SAKENOWA_API_BASE}/brands")
     print("Fetching breweries …")
@@ -133,7 +159,7 @@ def build_entries(top_n: int) -> List[Dict]:
             "flavor_type": classify_flavor(name, flavors.get(brand_id)),
         })
 
-    return entries
+    return entries, build_brand_list(brands, breweries, areas)
 
 
 def main() -> None:
@@ -143,7 +169,7 @@ def main() -> None:
     args = parser.parse_args()
 
     try:
-        entries = build_entries(args.top_n)
+        entries, brand_list = build_entries(args.top_n)
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
@@ -158,6 +184,7 @@ def main() -> None:
         json.dumps(payload, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+    write_brand_list(brand_list)
     print(f"Written {len(entries)} entries to {OUTPUT_PATH}  (as_of {payload['as_of']})")
 
 

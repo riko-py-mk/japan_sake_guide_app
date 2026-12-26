@@ -23,6 +23,7 @@ EARLIEST_DATE = date(1990, 1, 1)
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 MAX_PIXELS = 60_000_000
 PHOTO_SIZE = 1280
+ANALYSIS_SIZE = 2048  # small print on labels needs more detail than the page does
 THUMB_SIZE = 240
 
 _FORMATS = ("JPEG", "PNG", "WEBP", "HEIF")
@@ -50,6 +51,7 @@ class PhotoError(ValueError):
 class PreparedPhoto:
     photo: bytes  # JPEG without metadata
     thumb: bytes  # small square JPEG for the map
+    analysis: bytes  # larger JPEG for reading the label; not stored
     taken_on: Optional[date]
 
 
@@ -74,9 +76,9 @@ def _taken_on(image: Image.Image) -> Optional[date]:
     return None
 
 
-def _to_jpeg(image: Image.Image) -> bytes:
+def _to_jpeg(image: Image.Image, quality: int = 82) -> bytes:
     buffer = io.BytesIO()
-    image.save(buffer, "JPEG", quality=82, optimize=True)
+    image.save(buffer, "JPEG", quality=quality, optimize=True)
     return buffer.getvalue()
 
 
@@ -100,8 +102,10 @@ def prepare_photo(data: bytes) -> PreparedPhoto:
     clean.paste(upright)
     # Square, because Google Maps stretches marker icons to the given size
     thumb = ImageOps.fit(clean, (THUMB_SIZE, THUMB_SIZE))
+    clean.thumbnail((ANALYSIS_SIZE, ANALYSIS_SIZE))
+    analysis = _to_jpeg(clean, quality=90)
     clean.thumbnail((PHOTO_SIZE, PHOTO_SIZE))
-    return PreparedPhoto(_to_jpeg(clean), _to_jpeg(thumb), taken_on)
+    return PreparedPhoto(_to_jpeg(clean), _to_jpeg(thumb), analysis, taken_on)
 
 
 def season_of(day: date) -> str:
