@@ -7,6 +7,8 @@ user or sent to the LLM.
 import json
 import re
 
+import streamlit as st
+
 _MAP_DATA_BLOCK = re.compile(
     r"={50,}\s*MAP_DATA_START.*?MAP_DATA_END\s*={50,}", re.DOTALL
 )
@@ -25,3 +27,13 @@ def to_script_json(value) -> str:
     intact, which would end the script element early, so ``<`` is escaped.
     """
     return json.dumps(value, ensure_ascii=False).replace("<", "\\u003c")
+
+
+def show_html(html: str, height: int) -> None:
+    """Show a full HTML page, with scripts, in an iframe."""
+    if hasattr(st, "iframe"):
+        st.iframe(html, height=height)
+    else:  # older Streamlit; components.html is being removed from newer versions
+        import streamlit.components.v1 as components
+
+        components.html(html, height=height)

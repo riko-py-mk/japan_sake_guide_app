@@ -228,7 +228,7 @@ def app(content):
 def test_chat_shows_no_diagnostics():
     at = app("Kubota is from Niigata, see the map. 地図").run()
     assert not at.exception
-    assert not at.warning and not at.info
+    assert not at.warning and not at.tabs[0].info
 
 
 def test_chat_renders_map_answer():
@@ -247,4 +247,4 @@ def test_new_answer_has_no_debug_panel(monkeypatch):
     at.chat_input[0].set_value("hi").run()
     assert not at.exception
     assert at.session_state["messages"][-1]["content"] == "Any location, see 地図"
-    assert not at.expander and not at.info
+    assert not at.expander and not at.tabs[0].info

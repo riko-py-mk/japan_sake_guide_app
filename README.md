@@ -13,6 +13,7 @@ An AI-powered web application to help users discover and learn about Japanese sa
 - **Social Media Search** | SNS検索: Find sake-related content on Twitter/X, Instagram, and Facebook
 - **Location Search** | 場所検索: Find sake shops and restaurants with interactive maps, photos, and reviews powered by Google Maps
 - **Online Shop Search** | オンライン購入: Search for sake on specialized online sake shops
+- **Sake Photo Map** | 日本酒フォトマップ: Share bottle photos and see them on a map at the brewery that made them
 - **Bilingual Support** | 日英対応: Full support for both Japanese and English
 
 ## Tech Stack | 技術スタック
@@ -117,6 +118,7 @@ japan_sake_guide_app/
 │   └── config.toml        # Streamlit theme configuration
 ├── agents/
 │   ├── __init__.py
+│   ├── photo_analysis.py  # Label reading, web summary, brewery location
 │   ├── sake_agent.py      # LangGraph agent workflow
 │   └── tools.py           # Agent tools (web search, social media, maps)
 ├── config/
@@ -125,6 +127,9 @@ japan_sake_guide_app/
 └── utils/
     ├── __init__.py
     ├── helpers.py         # Helper functions and constants
+    ├── photo_image.py     # Photo clean-up and date taken (EXIF)
+    ├── photo_map.py       # Sake Photo Map tab
+    ├── photo_store.py     # Photo storage in a GitHub repository
     ├── sake_network.py    # Sake network graph visualization (streamlit-agraph)
     └── sake_ranking_fallback.json  # Cached sake ranking data (refreshed daily)
 ```
@@ -194,6 +199,36 @@ japan_sake_guide_app/
 - Google Maps API requires a billing account, but provides $200 free credit per month
 - The free tier is sufficient for most personal use cases
 - Monitor your usage in the Google Cloud Console to avoid unexpected charges
+
+### Sake Photo Map (Optional) | 日本酒フォトマップ
+
+Visitors upload a bottle photo. The app reads the label, looks the sake up on the web and,
+after the visitor has checked the details, shows the photo on the map at the brewery's
+address. Photos are stored in a GitHub repository, because Streamlit Cloud erases local
+files on restart.
+
+1. On GitHub, create a **separate repository** for the photos, for example `sake-photos`,
+   and tick **Add a README file** (an empty repository does not work). Private is fine.
+2. Create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens):
+   - Repository access: **Only select repositories**, and choose only the photo repository
+   - Permissions: **Contents: Read and write**
+   - Note the expiry date: uploads and the photo map stop working when the token expires
+3. Add to your Streamlit secrets:
+   ```toml
+   PHOTO_GITHUB_TOKEN = "github_pat_..."
+   PHOTO_GITHUB_REPO = "your-name/sake-photos"
+   PHOTO_ADMIN_PASSWORD = "a-long-random-password"  # lets you delete photos
+   ```
+   `GOOGLE_MAPS_API_KEY` is required too, with the APIs listed above.
+
+Good to know:
+- Photos go to a branch called `sake-photos` (change it with `PHOTO_GITHUB_BRANCH`). Never
+  use the branch the app is deployed from: every upload would restart the app.
+- Published photos are visible to everyone at once. GPS and other hidden data is removed.
+- Deleting a photo removes it from the app, but **it stays in the repository's git history**.
+  For a complete removal, delete the `sake-photos` branch or the repository.
+- To limit cost, each visitor session can analyse 10 photos and the whole app 100 per day
+  (`MAX_ANALYSES_...` in `utils/photo_map.py`).
 
 ### Instagram API (Optional)
 For enhanced Instagram search:

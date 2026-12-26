@@ -203,6 +203,24 @@ def _compact_history(messages: Sequence[BaseMessage]) -> list:
     return compacted
 
 
+def create_llm(api_key: str, model: str = DEFAULT_OPENAI_MODEL) -> ChatOpenAI:
+    """Create the chat model used by the agent and the photo analysis."""
+    # Reasoning models (everything after GPT-4) get no custom temperature. Low
+    # reasoning effort keeps latency and token cost down.
+    # The Responses API is required: on Chat Completions, GPT-6 models accept tools
+    # only with reasoning turned off.
+    llm_kwargs = {
+        "model": model,
+        "api_key": api_key,
+        "use_responses_api": True,
+    }
+    if model.startswith(("gpt-3", "gpt-4")):
+        llm_kwargs["temperature"] = 0.7
+    else:
+        llm_kwargs["reasoning_effort"] = "low"
+    return ChatOpenAI(**llm_kwargs)
+
+
 def create_sake_agent(
     openai_api_key: str,
     tavily_api_key: str,
@@ -223,21 +241,7 @@ def create_sake_agent(
     Returns:
         Compiled LangGraph agent
     """
-    # Create the LLM
-    # Reasoning models (everything after GPT-4) get no custom temperature. Low
-    # reasoning effort keeps latency and token cost down.
-    # The Responses API is required: on Chat Completions, GPT-6 models accept tools
-    # only with reasoning turned off.
-    llm_kwargs = {
-        "model": model,
-        "api_key": openai_api_key,
-        "use_responses_api": True,
-    }
-    if model.startswith(("gpt-3", "gpt-4")):
-        llm_kwargs["temperature"] = 0.7
-    else:
-        llm_kwargs["reasoning_effort"] = "low"
-    llm = ChatOpenAI(**llm_kwargs)
+    llm = create_llm(openai_api_key, model)
 
     # Create tools from tools.py
     tools = create_sake_tools(
