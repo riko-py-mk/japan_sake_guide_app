@@ -8,6 +8,7 @@ This module provides tools for searching sake information from:
 - Social media content via Tavily web search
 - Location-based searches for sake shops and restaurants using Google Places API
 """
+from itertools import chain, zip_longest
 from typing import Optional, List, Callable, Dict, Any
 import json
 from langchain_core.tools import tool
@@ -66,6 +67,20 @@ def _sanitize_hashtag(text: str) -> str:
         ):
             sanitized += char
     return sanitized.lower()
+
+
+def _interleave(result_lists: List[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """
+    Merge result lists round-robin: every list's 1st item, then every 2nd item, ...
+
+    The merged list is cut to 10 places. Plain concatenation let the first keyword
+    (up to 20 results) take every slot, so "both" searches never showed a restaurant.
+    """
+    return [
+        item
+        for item in chain.from_iterable(zip_longest(*result_lists))
+        if item is not None
+    ]
 
 
 def create_sake_tools(
@@ -457,7 +472,7 @@ def create_sake_tools(
         Search for sake-related places using Google Places API with map visualization.
 
         This unified tool handles two scenarios:
-        1. Find restaurants/bars serving a SPECIFIC sake brand (when sake_name is provided)
+        1. Find restaurants/bars likely to serve a SPECIFIC sake brand (when sake_name is provided)
         2. Find general sake shops/restaurants/izakayas (when sake_name is None)
 
         Returns location data with photos, reviews, and coordinates for interactive map display.
@@ -498,9 +513,9 @@ def create_sake_tools(
             # Build header message
             if sake_name:
                 if is_japanese:
-                    output.append(f"{location}で{sake_name}を提供しているお店をご紹介します:")
+                    output.append(f"{location}で{sake_name}を取り扱っている可能性のあるお店をご紹介します（在庫は店舗にご確認ください）:")
                 else:
-                    output.append(f"Restaurants serving {sake_name} in {location}:")
+                    output.append(f"Places in {location} that may serve {sake_name} (please confirm with the venue):")
             else:
                 if is_japanese:
                     output.append(f"{location}の日本酒スポットをいくつかご紹介します:")
@@ -544,7 +559,7 @@ def create_sake_tools(
             print(f"DEBUG: Searching with {len(search_keywords)} keywords: {search_keywords}")
 
             # Search for places
-            all_places = []
+            results_by_keyword = []
             api_errors = []
 
             for keyword in search_keywords:
@@ -570,7 +585,7 @@ def create_sake_tools(
 
                     num_results = len(places_result.get('results', []))
                     print(f"DEBUG: Found {num_results} results for '{keyword}'")
-                    all_places.extend(places_result.get('results', []))
+                    results_by_keyword.append(places_result.get('results', []))
 
                 except Exception as e:
                     error_detail = f"Error searching for '{keyword}': {str(e)}"
@@ -578,6 +593,7 @@ def create_sake_tools(
                     api_errors.append(error_detail)
                     continue
 
+            all_places = _interleave(results_by_keyword)
             print(f"DEBUG: Total places found before deduplication: {len(all_places)}")
 
             if not all_places and api_errors:
@@ -608,10 +624,13 @@ def create_sake_tools(
 
                 # Get place details including photos and reviews
                 try:
+                    # The library only accepts the singular 'photo' (the response key is
+                    # still 'photos') and raises ValueError on any unknown field.
                     place_details = gmaps_client.place(
                         place_id=place_id,
+                        language='ja' if is_japanese else 'en',
                         fields=['name', 'formatted_address', 'geometry', 'rating', 'user_ratings_total',
-                                'photos', 'reviews', 'website', 'formatted_phone_number', 'opening_hours', 'url']
+                                'photo', 'reviews', 'website', 'formatted_phone_number', 'opening_hours', 'url']
                     ).get('result', {})
 
                     # Extract information
@@ -738,9 +757,9 @@ def create_sake_tools(
                 print("DEBUG: No locations found to display")
                 if sake_name:
                     if is_japanese:
-                        return f"{location}で{sake_name}を提供しているお店が見つかりませんでした。別の地域や銘柄で試してください。"
+                        return f"{location}で{sake_name}を取り扱っていそうなお店が見つかりませんでした。別の地域や銘柄で試してください。"
                     else:
-                        return f"No restaurants serving {sake_name} found in {location}. Try a different area or sake brand."
+                        return f"No places likely to serve {sake_name} found in {location}. Try a different area or sake brand."
                 else:
                     return f"No sake locations found in {location}. Try searching a specific neighborhood or district, or try a different search term."
 
@@ -767,9 +786,9 @@ def create_sake_tools(
             # Add footer message
             if sake_name:
                 if is_japanese:
-                    output.append(f"\n{sake_name}を扱っている他のお店もたくさんあります。地図情報も参考にしてください。")
+                    output.append("\n地図情報も参考にしてください。")
                 else:
-                    output.append(f"\nThere are many other locations serving {sake_name}. Please refer to the map for more details.")
+                    output.append("\nPlease refer to the map for more details.")
             else:
                 if is_japanese:
                     output.append("\n他にも多くの場所がありますので、興味がある方は訪れてみてください。地図情報も参考にしてください。")

@@ -10,7 +10,7 @@ A Streamlit web application that uses an AI agent to help users discover and lea
 
 - **Frontend**: Streamlit
 - **Agent Framework**: LangGraph (from LangChain)
-- **LLM**: OpenAI GPT-5 mini (default; override with the `OPENAI_MODEL` secret)
+- **LLM**: OpenAI GPT-6 Luna (default; override with the `OPENAI_MODEL` secret)
 - **Web Search**: Tavily API (also used for social media content search)
 - **Deployment**: Streamlit Cloud
 
@@ -36,6 +36,7 @@ japan_sake_guide_app/
 └── utils/
     ├── __init__.py
     ├── helpers.py         # Helper functions, constants (SAKE_TYPES, EXAMPLE_PROMPTS)
+    ├── map_data.py        # MAP_DATA block helpers (strip, script-safe JSON)
     └── maps_links.py      # Google Maps URL builders (place pages, directions)
 ```
 
@@ -80,6 +81,10 @@ Key components:
 - `create_sake_agent()`: Builds and compiles the LangGraph workflow
 - `run_sake_agent()`: Executes agent with user message
 
+**LLM calls use the Responses API** (`use_responses_api=True`), because GPT-6 models accept
+tools on Chat Completions only with reasoning off. Message `content` is therefore a list of
+blocks; read `message.text` when you need a string.
+
 ### Ranking Data Pipeline
 
 `scripts/update_sake_rankings.py` runs daily (05:00 JST, GitHub Actions) against the
@@ -111,6 +116,20 @@ which is how the "shows just a position" bug appeared.
 Note that Place Details can fail (e.g. only *Places API (New)* enabled on the Cloud
 project) while Text/Nearby Search still succeeds. That path must still emit a place-page
 link from the `place_id` returned by the search, and it logs the underlying error.
+
+### Place Search Output (MAP_DATA)
+
+`search_sake_places` returns text plus a `MAP_DATA` JSON block for the UI.
+`run_sake_agent()` shows that tool text in place of the LLM's summary, but only when the
+tool ran **in the current turn** — scanning the full history made every later answer
+repeat the old shop list. The block is stripped from everything sent to the LLM, and
+`_compact_history()` trims what is carried between turns.
+
+The `googlemaps` client accepts the Place Details field `photo`, not `photos`, and raises
+`ValueError` on unknown fields. Results are text matches, so say a place *may* serve a
+sake, never that it does.
+
+Run `pip install pytest && python -m pytest` after changing any of this.
 
 ### Data Sources
 
@@ -164,9 +183,10 @@ def new_tool_name(param: str) -> str:
 Required secrets (in `.streamlit/secrets.toml` or Streamlit Cloud):
 ```toml
 OPENAI_API_KEY = "sk-..."
-OPENAI_MODEL = "gpt-5-mini"  # Optional; default shown
+OPENAI_MODEL = "gpt-6-luna"  # Optional; default shown
 TAVILY_API_KEY = "tvly-..."
-GOOGLE_MAPS_API_KEY = "AIza..."  # Optional but required for map features
+GOOGLE_MAPS_API_KEY = "AIza..."  # Optional but required for map features (server-side calls)
+GOOGLE_MAPS_BROWSER_KEY = "AIza..."  # Optional; key exposed in the map page, defaults to the one above
 ```
 
 Note: Google Maps API key is optional but required for location-based features (searching restaurants by sake brand or general sake locations).

@@ -10,6 +10,7 @@ import json
 import re
 
 from agents.sake_agent import create_sake_agent, run_sake_agent
+from utils.map_data import strip_map_data, to_script_json
 from utils.helpers import detect_language, EXAMPLE_PROMPTS, SIDEBAR_EXAMPLE_PROMPTS
 from utils.sake_network import display_sake_network
 
@@ -208,14 +209,9 @@ def extract_map_data(response_text: str) -> Optional[dict]:
             json_str = match.group(1).strip()
             map_data = json.loads(json_str)
             print(f"✓ DEBUG: Successfully extracted map data with {len(map_data.get('locations', []))} locations")
-            st.info(f"🗺️ Map data found: {len(map_data.get('locations', []))} locations - preparing map...")
             return map_data
         else:
             print("✗ DEBUG: No MAP_DATA markers found in response")
-            # Check if response mentions map but doesn't have data
-            if "地図" in response_text or "map" in response_text.lower():
-                print("  Response mentions map but no MAP_DATA markers found")
-                st.warning("⚠️ Response mentions a map but map data wasn't included. This may mean the Google Maps API key is not configured.")
     except json.JSONDecodeError as e:
         print(f"✗ DEBUG: JSON decode error: {str(e)}")
         st.error(f"Error parsing map data JSON: {str(e)}")
@@ -237,7 +233,12 @@ def display_map(map_data: dict):
 
     print(f"DEBUG: display_map called with data: {map_data.keys() if map_data else 'None'}")
 
-    google_maps_key = st.secrets.get("GOOGLE_MAPS_API_KEY", "")
+    # This key is visible in the page source. GOOGLE_MAPS_BROWSER_KEY lets it be a
+    # separate, website-restricted key instead of the one used for server-side calls.
+    google_maps_key = (
+        st.secrets.get("GOOGLE_MAPS_BROWSER_KEY", "")
+        or st.secrets.get("GOOGLE_MAPS_API_KEY", "")
+    )
     if not google_maps_key:
         st.warning(
             "📍 **Google Maps API key not configured.**\n\n"
@@ -263,7 +264,7 @@ def display_map(map_data: dict):
         return
 
     # Build markers data for JavaScript
-    markers_json = json.dumps(locations, ensure_ascii=False)
+    markers_json = to_script_json(locations)
 
     # Create HTML with Google Maps JavaScript API
     map_html = f"""
@@ -391,7 +392,7 @@ def display_map(map_data: dict):
                     html += `<h3>${{esc(location.name)}}</h3>`;
                 }}
                 if (location.sake_name) {{
-                    html += `<div style="background: #c41e3a; color: white; padding: 3px 8px; border-radius: 4px; display: inline-block; font-size: 11px; margin-bottom: 8px;">🍶 Serving ${{esc(location.sake_name)}}</div>`;
+                    html += `<div style="background: #c41e3a; color: white; padding: 3px 8px; border-radius: 4px; display: inline-block; font-size: 11px; margin-bottom: 8px;">🍶 May serve ${{esc(location.sake_name)}}</div>`;
                 }}
 
                 // Rating
@@ -432,7 +433,7 @@ def display_map(map_data: dict):
                         // Cap the requested width: photo.width can be several thousand px
                         const width = Math.min(photo.width || 400, 400);
                         const photoUrl = `https://maps.googleapis.com/maps/api/place/photo?maxwidth=${{width}}&photo_reference=${{encodeURIComponent(photo.photo_reference)}}&key={google_maps_key}`;
-                        html += `<a href="${{esc(photoUrl)}}" target="_blank" rel="noopener noreferrer"><img src="${{esc(photoUrl)}}" alt="${{esc(location.name)}}"></a>`;
+                        html += `<a href="${{esc(photoUrl)}}" target="_blank" rel="noopener noreferrer"><img src="${{esc(photoUrl)}}" alt="${{esc(location.name)}}" onerror="this.parentNode.remove()"></a>`;
                     }});
                     html += '</div>';
                 }}
@@ -465,7 +466,7 @@ def display_map(map_data: dict):
 
     # Display the map
     if sake_name:
-        st.subheader(f"📍 Restaurants serving {sake_name} - Map View")
+        st.subheader(f"📍 Places that may serve {sake_name} - Map View")
     else:
         st.subheader("📍 Map View with Photos & Reviews")
 
@@ -491,7 +492,7 @@ def render_chat():
                 map_data = extract_map_data(content)
 
                 # Remove map data markers from display text
-                content = re.sub(r'={50,}\s*MAP_DATA_START.*?MAP_DATA_END\s*={50,}', '', content, flags=re.DOTALL)
+                content = strip_map_data(content)
 
                 # Display the text content
                 st.markdown(content)
@@ -524,18 +525,11 @@ def process_user_input(user_input: str):
 
                 st.session_state.chat_history = new_history
 
-                # DEBUG: Show raw response in expander
-                with st.expander("🔍 Debug: Show raw response"):
-                    st.code(response[:2000], language="text")
-                    if len(response) > 2000:
-                        st.caption(f"... (response truncated, total length: {len(response)} chars)")
-                    st.caption(f"Contains 'MAP_DATA': {'MAP_DATA' in response}")
-
                 # Check for map data
                 map_data = extract_map_data(response)
 
                 # Remove map data markers from display text
-                display_text = re.sub(r'={50,}\s*MAP_DATA_START.*?MAP_DATA_END\s*={50,}', '', response, flags=re.DOTALL)
+                display_text = strip_map_data(response)
 
                 # Display the text
                 st.markdown(display_text)
@@ -543,10 +537,6 @@ def process_user_input(user_input: str):
                 # Display map if available
                 if map_data:
                     display_map(map_data)
-                else:
-                    # Show diagnostic if response looks like it should have a map
-                    if "地図" in response or "場所" in response or "location" in response.lower():
-                        st.info("💡 Tip: If you expected to see a map, please ensure GOOGLE_MAPS_API_KEY is configured in your secrets.")
 
                 # Add assistant message to display (with full response including map data)
                 st.session_state.messages.append({"role": "assistant", "content": response})

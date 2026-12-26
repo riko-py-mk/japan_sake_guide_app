@@ -22,7 +22,7 @@ class Settings:
     )
 
     # Model configuration
-    openai_model: str = "gpt-5-mini"
+    openai_model: str = "gpt-6-luna"
 
     # Search configuration
     max_search_results: int = 5
@@ -52,7 +52,7 @@ def get_settings() -> Settings:
             openai_api_key=openai_key,
             tavily_api_key=tavily_key,
             instagram_access_token=instagram_token,
-            openai_model=st.secrets.get("OPENAI_MODEL", "gpt-5-mini") or "gpt-5-mini",
+            openai_model=st.secrets.get("OPENAI_MODEL", "gpt-6-luna") or "gpt-6-luna",
         )
     except Exception as e:
         raise KeyError(f"Failed to load settings: {e}")

@@ -24,7 +24,7 @@ graph TB
     subgraph "Agent Layer"
         AG[LangGraph Agent Workflow]
         SM[State Machine Controller]
-        LLM[OpenAI GPT-5 mini]
+        LLM[OpenAI GPT-6 Luna]
     end
 
     subgraph "Tool Layer"
@@ -262,7 +262,7 @@ class Settings:
     tavily_api_key: str
     instagram_access_token: Optional[str] = None
     sake_ranking_urls: tuple = (...)
-    openai_model: str = "gpt-5-mini"
+    openai_model: str = "gpt-6-luna"
     max_search_results: int = 5
 ```
 
@@ -363,7 +363,7 @@ sequenceDiagram
     participant User
     participant App as app.py
     participant Agent as LangGraph Agent
-    participant LLM as OpenAI GPT-5 mini
+    participant LLM as OpenAI GPT-6 Luna
     participant Tools as Agent Tools
     participant Tavily as Tavily API
 
