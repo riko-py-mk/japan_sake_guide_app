@@ -29,6 +29,7 @@ japan_sake_guide_app/
 ├── agents/
 │   ├── __init__.py        # Exports: create_sake_tools, create_sake_agent, run_sake_agent
 │   ├── tools.py           # All agent tools (Tavily search for web and social media)
+│   ├── photo_analysis.py  # Sake Photo Map: label OCR, web summary, brewery location
 │   └── sake_agent.py      # LangGraph agent workflow
 ├── config/
 │   ├── __init__.py
@@ -36,7 +37,10 @@ japan_sake_guide_app/
 └── utils/
     ├── __init__.py
     ├── helpers.py         # Helper functions, constants (SAKE_TYPES, EXAMPLE_PROMPTS)
-    ├── map_data.py        # MAP_DATA block helpers (strip, script-safe JSON)
+    ├── map_data.py        # MAP_DATA block helpers (strip, script-safe JSON), show_html()
+    ├── photo_image.py     # Photo clean-up, EXIF date taken, seasons
+    ├── photo_map.py       # Sake Photo Map tab (upload, map, comment, gallery, admin)
+    ├── photo_store.py     # Photos stored on a branch of a GitHub repository
     └── maps_links.py      # Google Maps URL builders (place pages, directions)
 ```
 
@@ -131,6 +135,22 @@ sake, never that it does.
 
 Run `pip install pytest && python -m pytest` after changing any of this.
 
+### Sake Photo Map
+
+Flow: `prepare_photo()` → `analyze_photo()` (OCR → Tavily → summary → position) → the user
+checks the form → `GitHubPhotoStore.add()`. Nothing is public before the user publishes.
+
+- Photos live on their own branch (`sake-photos`), never the deployed one, since Streamlit
+  Cloud redeploys on each push. Every change is one atomic commit, retried on conflict.
+- The marker position comes from the brewery's **address**. The Google place found by name
+  is only linked when it lies near that address.
+- Label text, web text, names and AI comments are untrusted and public: use `_plain()` in
+  Markdown, `textContent` in the map, never `innerHTML` or raw f-strings.
+- Uploads are re-encoded without metadata. Read EXIF only in `photo_image.py`.
+- The page comment is generated once per upload and stored in `index.json`, so viewing the
+  page costs no LLM call.
+- Show HTML pages with `show_html()`; `st.components.v1.html` is being removed.
+
 ### Data Sources
 
 Sake rankings are also web-searched from:
@@ -187,6 +207,10 @@ OPENAI_MODEL = "gpt-6-luna"  # Optional; default shown
 TAVILY_API_KEY = "tvly-..."
 GOOGLE_MAPS_API_KEY = "AIza..."  # Optional but required for map features (server-side calls)
 GOOGLE_MAPS_BROWSER_KEY = "AIza..."  # Optional; key exposed in the map page, defaults to the one above
+PHOTO_GITHUB_TOKEN = "github_pat_..."  # Optional; enables the Sake Photo Map (with the next one)
+PHOTO_GITHUB_REPO = "owner/repo"
+PHOTO_GITHUB_BRANCH = "sake-photos"  # Optional; default shown
+PHOTO_ADMIN_PASSWORD = "..."  # Optional; enables deleting photos
 ```
 
 Note: Google Maps API key is optional but required for location-based features (searching restaurants by sake brand or general sake locations).

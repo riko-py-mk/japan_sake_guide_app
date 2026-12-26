@@ -10,8 +10,9 @@ import json
 import re
 
 from agents.sake_agent import create_sake_agent, run_sake_agent
-from utils.map_data import strip_map_data, to_script_json
+from utils.map_data import show_html, strip_map_data, to_script_json
 from utils.helpers import detect_language, EXAMPLE_PROMPTS, SIDEBAR_EXAMPLE_PROMPTS
+from utils.photo_map import display_photo_map
 from utils.sake_network import display_sake_network
 
 
@@ -222,6 +223,19 @@ def extract_map_data(response_text: str) -> Optional[dict]:
     return None
 
 
+def browser_maps_key() -> str:
+    """
+    Google key for maps drawn in the browser, where it is visible in the page source.
+
+    GOOGLE_MAPS_BROWSER_KEY lets it be a separate, website-restricted key instead of
+    the one used for server-side calls.
+    """
+    return (
+        st.secrets.get("GOOGLE_MAPS_BROWSER_KEY", "")
+        or st.secrets.get("GOOGLE_MAPS_API_KEY", "")
+    )
+
+
 def display_map(map_data: dict):
     """
     Display an interactive Google Map with sake location markers, photos, and reviews.
@@ -229,16 +243,9 @@ def display_map(map_data: dict):
     Args:
         map_data: Dictionary containing center coordinates and locations list with photos and reviews
     """
-    import streamlit.components.v1 as components
-
     print(f"DEBUG: display_map called with data: {map_data.keys() if map_data else 'None'}")
 
-    # This key is visible in the page source. GOOGLE_MAPS_BROWSER_KEY lets it be a
-    # separate, website-restricted key instead of the one used for server-side calls.
-    google_maps_key = (
-        st.secrets.get("GOOGLE_MAPS_BROWSER_KEY", "")
-        or st.secrets.get("GOOGLE_MAPS_API_KEY", "")
-    )
+    google_maps_key = browser_maps_key()
     if not google_maps_key:
         st.warning(
             "📍 **Google Maps API key not configured.**\n\n"
@@ -472,7 +479,7 @@ def display_map(map_data: dict):
 
     try:
         print(f"DEBUG: Attempting to render map HTML (length: {len(map_html)} chars)")
-        components.html(map_html, height=650)
+        show_html(map_html, height=650)
         print("DEBUG: Map HTML rendered successfully")
     except Exception as e:
         st.error(f"Error displaying map: {str(e)}")
@@ -649,14 +656,16 @@ def main():
     # Main content tabs — AI Guide is the first (default) tab
     lang = st.session_state.language
     if lang == "en":
-        tab_chat, tab_network = st.tabs([
+        tab_chat, tab_network, tab_photos = st.tabs([
             "💬 AI Sake Guide",
             "🕸️ Sake Network Graph",
+            "📷 Sake Photo Map",
         ])
     else:
-        tab_chat, tab_network = st.tabs([
+        tab_chat, tab_network, tab_photos = st.tabs([
             "💬 AIガイド",
             "🕸️ 日本酒ネットワーク",
+            "📷 フォトマップ",
         ])
 
     with tab_chat:
@@ -664,6 +673,9 @@ def main():
 
     with tab_network:
         render_network_tab()
+
+    with tab_photos:
+        display_photo_map(browser_maps_key())
 
 
 if __name__ == "__main__":
