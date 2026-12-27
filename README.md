@@ -129,6 +129,7 @@ japan_sake_guide_app/
     ├── helpers.py         # Helper functions and constants
     ├── photo_image.py     # Photo clean-up and date taken (EXIF)
     ├── photo_map.py       # Sake Photo Map tab
+    ├── photo_search.py    # Keyword search over uploaded photos
     ├── photo_store.py     # Photo storage in a GitHub repository
     ├── sake_brands.py     # Known brands, to check names read from labels
     ├── sake_brands.json   # Sakenowa brand list (refreshed daily)
@@ -225,6 +226,9 @@ files on restart.
    `GOOGLE_MAPS_API_KEY` is required too, with the APIs listed above.
 
 Good to know:
+- The search field above the map finds photos by sake, brewery, address, description, date
+  and season, in Japanese or English. Grade and the name in Roman letters are searchable for
+  photos published since this feature was added.
 - Photos go to a branch called `sake-photos` (change it with `PHOTO_GITHUB_BRANCH`). Never
   use the branch the app is deployed from: every upload would restart the app.
 - Published photos are visible to everyone at once. GPS and other hidden data is removed.

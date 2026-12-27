@@ -169,7 +169,7 @@ class FakeLLM:
                 brand_candidates=["獺祭"], grade="純米大吟醸", brewery=""),
             pa.LabelMatch: lambda messages: pa.LabelMatch(number=option_number(messages, "獺祭")),
             pa.SakeFacts: pa.SakeFacts(
-                describes_sake=True,
+                describes_sake=True, romaji="Dassai",
                 brewery="株式会社獺祭", address="山口県岩国市周東町獺越2167-4",
                 summary_ja="華やかな香り。", summary_en="Fruity aroma."),
             pa.PageComment: pa.PageComment(ja="新しい獺祭です。", en="A new Dassai."),
@@ -309,7 +309,7 @@ def misread_label(**extra):
 
 def nagurayama_facts(**extra):
     return pa.SakeFacts(**{
-        "describes_sake": True, "brewery": "名倉山酒造株式会社", "address": "会津若松市千石町2-46",
+        "describes_sake": True, "romaji": "Nagurayama", "brewery": "名倉山酒造株式会社", "address": "会津若松市千石町2-46",
         "summary_ja": "会津の酒。", "summary_en": "Sake from Aizu.", **extra,
     })
 
@@ -425,6 +425,31 @@ def test_past_photos_of_the_same_season():
     assert photo_map.past_same_season(entries[-1], entries) == []
 
 
+# -- Search -----------------------------------------------------------------
+
+@pytest.mark.parametrize("query, expected", [
+    ("", "abc"), ("　", "abc"), ("!?", "abc"),
+    ("獺祭", "a"), ("名倉山酒造", "b"), ("nagurayama", "b"), ("ＮＡＧＵＲＡ", "b"),
+    ("純米大吟醸", "b"), ("福島", "b"), ("福島県", "b"), ("Fukushima", "b"),
+    ("華やか", "a"), ("fruity", "a"),
+    ("冬", "a"), ("Autumn", "b"), ("november", "b"), ("2026", "b"), ("2026-11", "b"),
+    ("2026年11月", "b"),
+    ("福島　秋", "b"), ("福島 冬", ""), ("存在しない", ""),
+    ("東京", "c"), ("東京都", "c"), ("Tokyo", "c"), ("京都", ""), ("京都府", ""), ("Kyoto", ""),
+    ("澤乃井", "c"), ("沢乃井", "c"),
+])
+def test_keyword_search(query, expected):
+    entries = [
+        make_entry("a"),
+        make_entry("b", "2026-11-10", sake_name="名倉山", brewery="名倉山酒造株式会社",
+                   address="福島県会津若松市千石町2-46", romaji="Nagurayama",
+                   grade="純米大吟醸", summary_ja="", summary_en=""),
+        make_entry("c", None, sake_name="澤乃井", brewery="小澤酒造",
+                   address="東京都青梅市沢井2-770", summary_ja="", summary_en=""),
+    ]
+    assert "".join(e["id"] for e in photo_map.search_photos(entries, query)) == expected
+
+
 # -- Map --------------------------------------------------------------------
 
 def test_markers_group_photos_and_text_cannot_inject():
@@ -478,14 +503,17 @@ def test_upload_check_publish_and_delete(app, github):
                            make_photo(), make_photo(size=(9, 9)), None)
     at = upload(app.run(), make_photo("2024:12:30 10:00:00"))
     assert not at.exception and not at.error
-    assert [t.value for t in at.text_input[:3]] == ["獺祭", "株式会社獺祭", "山口県岩国市周東町獺越2167-4"]
+    assert [t.value for t in at.text_input[1:4]] == ["獺祭", "株式会社獺祭", "山口県岩国市周東町獺越2167-4"]
     assert at.date_input[0].value == date(2024, 12, 30)
     assert len(make_store(github).load()["entries"]) == 1  # nothing is public yet
+    at.text_input(key="photo_search").set_value("存在しない").run()
 
     button(at, "地図に公開").click().run()
     assert not at.exception and not at.error
     entry = make_store(github).load()["entries"][-1]
     assert entry["taken_on"] == "2024-12-30" and entry["date_from_file"]
+    assert at.text_input(key="photo_search").value == ""
+    assert (entry["romaji"], entry["grade"]) == ("Dassai", "純米大吟醸")
     assert entry["lat"] == 34.1 and entry["summary_ja"] == "華やかな香り。"
     assert "2023-01-05" in at.llm.prompts[pa.PageComment][1].content
     assert any("新しい獺祭です。" in i.value for i in at.info)
@@ -506,6 +534,26 @@ def test_non_sake_photo_is_rejected(app, github):
     at = upload(app.run(), make_photo())
     assert at.warning and "地図に公開" not in [b.label for b in at.button]
     assert not github.refs
+
+
+def test_search_filters_map_and_gallery(app, github, monkeypatch):
+    pages = []
+    monkeypatch.setattr(photo_map, "show_html", lambda html, height: pages.append(html))
+    store = make_store(github)
+    store.add(make_entry("a"), make_photo(), b"t", None)
+    store.add(make_entry("b", "2025-07-01", sake_name="名倉山", lat=37.5), make_photo(), b"t", None)
+    at = app.run()
+    assert "獺祭" in pages[-1] and "名倉山" in pages[-1]
+
+    at.text_input(key="photo_search").set_value("名倉山").run()
+    assert not at.exception
+    assert "獺祭" not in pages[-1] and "名倉山" in pages[-1]
+    assert "検索結果（1件）" in [s.value for s in at.subheader]
+
+    at.text_input(key="photo_search").set_value("なし").run()
+    assert any("該当する写真がありません" in i.value for i in at.info)
+    at.text_input(key="photo_search").set_value("").run()
+    assert not any("検索結果" in s.value for s in at.subheader)
 
 
 def test_correcting_a_misread_name(app, github):

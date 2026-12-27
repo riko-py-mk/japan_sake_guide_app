@@ -37,6 +37,7 @@ from .photo_image import (
     season_of,
     today,
 )
+from .photo_search import search_photos
 from .photo_store import DEFAULT_BRANCH, GitHubPhotoStore, PhotoStoreError
 from .sake_brands import Brand
 
@@ -46,6 +47,7 @@ MAX_ANALYSES_PER_DAY = 100
 MAX_ON_MAP = 200
 RECENT_COUNT = 6
 MAX_ALTERNATIVES = 6
+MAX_SEARCH_RESULTS = 12
 REQUIRED_SECRETS = (
     "PHOTO_GITHUB_TOKEN", "PHOTO_GITHUB_REPO", "GOOGLE_MAPS_API_KEY",
 )
@@ -300,6 +302,8 @@ def _publish(prepared: PreparedPhoto, analysis: PhotoAnalysis, sake_name: str,
         "lat": location.lat,
         "lng": location.lng,
         "place_id": location.place_id,
+        "romaji": analysis.romaji if same_sake else "",
+        "grade": analysis.grade,
         "summary_ja": analysis.summary_ja if same_sake else "",
         "summary_en": analysis.summary_en if same_sake else "",
         "sources": analysis.sources if same_sake else [],
@@ -402,6 +406,7 @@ def _render_upload() -> None:
     if publish and _publish(prepared, analysis, sake_name, brewery, address, taken_on):
         st.session_state.pop("photo_draft", None)
         st.session_state.photo_upload_generation = generation + 1  # empties the uploader
+        st.session_state.photo_search_reset = True  # else a search could hide the new photo
         st.toast(_t("写真を公開しました 🍶", "Your photo is on the map 🍶"))
         st.rerun()
 
@@ -530,6 +535,43 @@ def _render_gallery(entries: List[dict]) -> None:
             st.markdown(f"**{_plain(entry['sake_name'])}**  \n{_plain(entry['brewery'])}  \n{taken}")
 
 
+def _render_search(entries: List[dict]) -> Optional[List[dict]]:
+    """Search field. Returns the photos found, or None when nothing is searched for."""
+    if not entries:
+        return None
+    if st.session_state.pop("photo_search_reset", False):
+        st.session_state.photo_search = ""
+    query = st.text_input(
+        _t("写真をキーワードで検索", "Search photos by keyword"),
+        placeholder=_t("例：名倉山、福島、純米大吟醸、冬、2026年11月",
+                       "e.g. Nagurayama, Fukushima, winter, 2026-11"),
+        help=_t("銘柄、蔵元、住所、説明、撮影日、季節から探します。"
+                "スペースで区切ると、すべてを含む写真に絞り込みます。",
+                "Searches sake, brewery, address, description, date and season. "
+                "Separate keywords with spaces to find photos matching all of them."),
+        max_chars=100,
+        key="photo_search",
+    )
+    if not query.strip():
+        return None
+    return search_photos(entries, query)
+
+
+def _render_results(found: List[dict]) -> None:
+    if not found:
+        st.info(_t("該当する写真がありません。別のキーワードをお試しください。",
+                   "No photos found. Please try other keywords."))
+        return
+    count = len(found)
+    st.subheader(_t(f"検索結果（{count}件）", f"Search results ({count})"))
+    _render_gallery(found[:MAX_SEARCH_RESULTS])
+    if count > MAX_SEARCH_RESULTS:
+        st.caption(_t(
+            f"新しい{MAX_SEARCH_RESULTS}件を表示しています。キーワードを追加すると絞り込めます。",
+            f"Showing the newest {MAX_SEARCH_RESULTS}. Add keywords to narrow the results.",
+        ))
+
+
 def _render_comment(index: dict, latest: dict) -> None:
     comment = index.get("comment")
     if comment:
@@ -588,10 +630,13 @@ def display_photo_map(browser_key: str) -> None:
         return
 
     entries = newest_first(index["entries"])
-    on_map = entries[:MAX_ON_MAP]
+    found = _render_search(entries)
+    on_map = (entries if found is None else found)[:MAX_ON_MAP]
     lang = "en" if st.session_state.get("language") == "en" else "ja"
     markers = build_markers(on_map, _load_thumbs(on_map), lang)
     show_html(build_map_html(markers, browser_key), height=570)
+    if found is not None:
+        _render_results(found)
 
     _render_upload()
 

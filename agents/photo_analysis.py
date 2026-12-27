@@ -56,6 +56,7 @@ class SakeFacts(BaseModel):
     )
     brewery: str = Field(description="Official company name of the brewery, or ''")
     address: str = Field(description="Street address of the brewery in Japanese, or ''")
+    romaji: str = Field(description="Name of the sake in Roman letters, e.g. Dassai, or ''")
     summary_ja: str = Field(
         description="Summary in Japanese, 2-3 sentences, or '' if describes_sake is false. "
         "Never comment on the search results themselves"
@@ -81,6 +82,7 @@ class PhotoAnalysis:
     is_sake_bottle: bool
     confirmed: bool = False  # the name matches a known brand
     sake_name: str = ""
+    romaji: str = ""
     grade: str = ""
     brewery: str = ""
     summary_ja: str = ""
@@ -170,7 +172,7 @@ def research_sake(
     about = _search(tavily, query("日本酒", sake_name, grade, brewery, "特徴 味わい"))
     company = _search(tavily, query(brewery or f"日本酒 {sake_name} 蔵元", prefecture, "住所 会社概要"))
     nothing = SakeFacts(
-        describes_sake=False, brewery=brewery, address="", summary_ja="", summary_en=""
+        describes_sake=False, brewery=brewery, address="", romaji="", summary_ja="", summary_en=""
     )
     if not (about or company):
         return nothing, []
@@ -277,6 +279,7 @@ def look_up_sake(
         is_sake_bottle=True,
         confirmed=bool(brand or known),
         sake_name=sake_name,
+        romaji=facts.romaji,
         grade=grade,
         brewery=brewery,
         summary_ja=facts.summary_ja,
@@ -307,6 +310,7 @@ def analyze_photo(
             analysis.confirmed = False
         else:
             analysis = PhotoAnalysis(True, sake_name=name, grade=label.grade, brewery=label.brewery)
+    analysis.romaji = analysis.romaji or label.romaji
     analysis.alternatives = options
     return analysis
 
