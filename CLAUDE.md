@@ -40,6 +40,7 @@ japan_sake_guide_app/
     ├── map_data.py        # MAP_DATA block helpers (strip, script-safe JSON), show_html()
     ├── photo_image.py     # Photo clean-up, EXIF date taken, seasons
     ├── photo_map.py       # Sake Photo Map tab (upload, map, comment, gallery, admin)
+    ├── photo_search.py    # Keyword search over uploaded photos
     ├── photo_store.py     # Photos stored on a branch of a GitHub repository
     ├── sake_brands.py     # Lookup in sake_brands.json, to check names read from labels
     └── maps_links.py      # Google Maps URL builders (place pages, directions)
@@ -158,6 +159,7 @@ position) → the user checks the form, optionally searching again → `GitHubPh
 - Uploads are re-encoded without metadata. Read EXIF only in `photo_image.py`.
 - The page comment is generated once per upload and stored in `index.json`, so viewing the
   page costs no LLM call.
+- Entries published earlier lack newer fields (`romaji`, `grade`): read those with `.get()`.
 - Show HTML pages with `show_html()`; `st.components.v1.html` is being removed.
 
 ### Data Sources

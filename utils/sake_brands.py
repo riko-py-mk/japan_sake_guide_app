@@ -30,7 +30,7 @@ class Brand(NamedTuple):
     prefecture: str  # with suffix, e.g. 福島県
 
 
-def _key(text: str) -> str:
+def comparison_key(text: str) -> str:
     """Form used for comparison: ignores width, case, spaces and old characters."""
     text = unicodedata.normalize("NFKC", text).casefold().translate(_VARIANTS)
     return "".join(c for c in text if c.isalnum())
@@ -47,14 +47,14 @@ def same_brewery(a: str, b: str) -> bool:
     def core(name: str) -> str:
         for word in ("株式会社", "有限会社", "合資会社", "合名会社", "合同会社", "(株)", "(有)"):
             name = unicodedata.normalize("NFKC", name).replace(word, "")
-        return _key(name)
+        return comparison_key(name)
 
     a, b = core(a), core(b)
     return bool(a and b) and (a in b or b in a)
 
 
 def same_name(a: str, b: str) -> bool:
-    return bool(_key(a)) and _key(a) == _key(b)
+    return bool(comparison_key(a)) and comparison_key(a) == comparison_key(b)
 
 
 def exact_brands(name: str) -> List[Brand]:
@@ -69,11 +69,11 @@ def similar_brands(names: Sequence[str], label_text: str = "", limit: int = 12) 
     This only proposes options. Similar spelling is no proof: the misreading 長良山 of
     名倉山 is closest to 長良川, another brewery's sake, so check them against the photo.
     """
-    keys = [key for key in map(_key, names) if key]
-    text = _key(label_text)
+    keys = [key for key in map(comparison_key, names) if key]
+    text = comparison_key(label_text)
     scored = []
     for brand in load_brands():
-        key = _key(brand.name)
+        key = comparison_key(brand.name)
         if not key or (_GRADE.fullmatch(key) and key not in keys):
             continue
         score = 0.0
